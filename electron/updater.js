@@ -108,9 +108,16 @@ async function install() {
       fs.cpSync(path.join(out, item), path.join(ROOT, item), { recursive: true });
     }
     if (m.electron && m.electron !== process.versions.electron) {
-      log(`Updating the browser engine: Electron ${process.versions.electron} → ${m.electron} (security fixes)…\n`);
-      const code = await sh(isWin ? 'npm.cmd' : 'npm', ['install', '--no-audit', '--no-fund', `electron@${m.electron}`], { cwd: ROOT });
-      if (code !== 0) log('⚠ The engine update did not finish. NovaOS still works; it will try again with the next update.\n');
+      if (isWin) {
+        // Windows cannot replace electron.exe while it runs: "Start NovaOS.bat" does it before the next start
+        fs.writeFileSync(path.join(ROOT, '.engine-update'), m.electron);
+        log(`The browser engine will be updated to Electron ${m.electron} when NovaOS restarts.\n`);
+      } else {
+        log(`Updating the browser engine: Electron ${process.versions.electron} → ${m.electron}…\n`);
+        let code = await sh('npm', ['install', '--no-audit', '--no-fund', `electron@${m.electron}`], { cwd: ROOT });
+        if (code === 0) code = await sh(process.execPath.includes('electron') ? 'node' : process.execPath, [path.join(ROOT, 'node_modules', 'electron', 'install.js')], { cwd: ROOT });
+        if (code !== 0) log('⚠ The engine update did not finish. NovaOS still works; it will try again with the next update.\n');
+      }
     }
     state = { ...state, installing: false, done: true, available: false };
     log(`\n✔ NovaOS ${m.version} is installed. Restart NovaOS to start using it.\n`);
@@ -134,7 +141,14 @@ function register() {
     if (action === 'status') return status();
     if (action === 'check') return check();
     if (action === 'install') return install();
-    if (action === 'restart') { app.relaunch(); app.exit(0); return true; }
+    if (action === 'restart') {
+      const bat = path.join(ROOT, 'Start NovaOS.bat');
+      if (isWin && fs.existsSync(bat)) {             // restart through the launcher so a pending engine update is applied
+        spawn('cmd.exe', ['/c', 'start', '""', bat], { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        app.exit(0);
+      } else { app.relaunch(); app.exit(0); }
+      return true;
+    }
     return null;
   });
 }

@@ -47,7 +47,10 @@ Windows `.sys` drivers only work inside the Windows kernel, so no other OS can l
 * **Device Manager**: lists every device and its driver, and installs missing drivers and firmware for your exact hardware (isenkram, NVIDIA and Broadcom detection).
 * **NovaOS Update**: system updates (security, kernel, drivers), driver search, Wine updates, and **firmware updates from the hardware makers through LVFS/fwupd**. That is the same BIOS/UEFI and device firmware that Windows Update delivers.
 
-### Build the ISO (needs Debian 13, e.g. WSL2 "Debian" on Windows)
+### Download the ready-made ISO (easiest)
+GitHub builds the ISO automatically for every release: open **github.com/ahmed1soliman/novaos/releases**, download all `NovaOS-<version>-amd64.iso.part*` files and `Join-NovaOS-ISO.bat` into one folder, and double-click the .bat. It joins the parts and shows the SHA-256, which must match the number in `NovaOS-<version>-amd64.iso.sha256` (that file is signed with the NovaOS key).
+
+### Build the ISO yourself (needs Debian 13, e.g. WSL2 "Debian" on Windows)
 1. PowerShell (admin): `wsl --install -d Debian`, restart, open **Debian** from the Start menu and create your user.
 2. In Debian run once: `sudo apt update && sudo apt full-upgrade` (and check `cat /etc/debian_version` shows 13.x).
 3. Double-click `iso\Build ISO with WSL.bat` (or in Debian: `cd "/mnt/<drive>/<your NovaOS folder>/iso" && sudo bash build-iso.sh`).
@@ -137,7 +140,7 @@ NovaOS is **not ready to replace Windows yet**. Honest status and what is planne
 |---|---|---|
 | 1 | Security foundation: Debian 13, password for risky actions | ✅ Done (1.4) |
 | 2 | **NovaOS update channel**: NovaOS itself and its browser engine (Electron/Chromium) update automatically, signed so nobody can fake an update | ✅ Done (1.5) |
-| 3 | **Build and test the ISO** on VirtualBox, then on a spare PC, for 2–4 weeks | ⏳ Needs you: run the build (see above) |
+| 3 | **Build and test the ISO** on VirtualBox, then on a spare PC, for 2–4 weeks | ⏳ ISO is built automatically on GitHub; testing it needs you |
 | 4 | Data safety: full-disk encryption at install (LUKS, protects a stolen laptop), automatic backups/restore points, Recycle Bin | Planned |
 | 5 | Performance: faster start-up, lower memory use, GPU acceleration checks, power saving for laptops | Planned |
 | 6 | Completeness: Photos, media player, PDF viewer, printer setup, Bluetooth, multi-monitor, notifications centre, Arabic interface | Planned |
@@ -156,7 +159,7 @@ New System/
 │     └─ apps/  explorer, notepad, calculator, terminal, paint, settingsapp, taskmgr, browser,
 │               minesweeper, about, installer (programs), devmgr (Device Manager), updates (+ Install NovaOS),
 │               store, security, network, controlpanel
-├─ .github/workflows/      release.yml (test, sign and publish releases)
+├─ .github/workflows/      release.yml (test, sign and publish releases), build-iso.yml (build the ISO)
 ├─ electron/               main.js (real files, programs, Wine, devices, updates, power), preload.js,
 │                          system.js (store, Linux apps, antivirus, firewall, network, control panel, task manager, security check)
 │                          browsersec.js (Nova Browser protection: threat lists, permissions, certificates, downloads)

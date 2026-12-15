@@ -10,4 +10,8 @@ command -v udiskie >/dev/null && udiskie --no-tray --no-notify &
 ARGS="--session"
 [ "$MODE" = "safe" ] && ARGS="$ARGS --safe --disable-gpu"
 cd /opt/novaos
+if [ ! -x /opt/novaos/node_modules/electron/dist/electron ]; then
+  # engine program missing (e.g. interrupted update): repair it once (needs internet)
+  sudo -n /usr/local/sbin/novaos-admin novaos-update now >/tmp/novaos-engine.log 2>&1
+fi
 exec /opt/novaos/node_modules/electron/dist/electron /opt/novaos $ARGS --no-sandbox

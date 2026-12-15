@@ -1,6 +1,6 @@
 {
   "name": "novaos",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "NovaOS - a Windows-style desktop system written in HTML/JS",
   "main": "electron/main.js",
   "author": "NovaOS project (github.com/ahmed1soliman/novaos)",

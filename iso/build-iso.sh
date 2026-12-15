@@ -161,6 +161,9 @@ visudo -cf /etc/sudoers.d/novaos
 # NovaOS desktop (Electron)
 cd /opt/novaos
 npm install --omit=dev --no-audit --no-fund
+# Electron 41+ no longer downloads its program during npm install: do it now, and stop if it fails
+node node_modules/electron/install.js
+test -x /opt/novaos/node_modules/electron/dist/electron || { echo "Electron program missing"; exit 1; }
 rm -rf /root/.npm
 
 # Wine: Windows .exe / .msi programs (needs 32-bit support too)

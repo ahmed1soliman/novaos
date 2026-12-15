@@ -1,5 +1,11 @@
 # NovaOS changelog
 
+## 1.5.1
+- Fixed: the NovaOS engine program (Electron 41+) is now downloaded explicitly, so the bootable ISO starts the desktop and engine updates complete.
+- Windows: engine updates are applied by "Start NovaOS.bat" during the restart (Windows cannot replace a running program).
+- The NovaOS system repairs a missing engine by itself before starting the desktop.
+- The bootable ISO is now built automatically on GitHub and attached to each release (in parts under 2 GB, with a signed checksum and a join script).
+
 ## 1.5.0
 - NovaOS updates itself: signed releases from GitHub (Ed25519 signature + SHA-256 checked before anything is installed).
 - The NovaOS system installs updates automatically every day; the Windows app shows a notice and installs with one click.

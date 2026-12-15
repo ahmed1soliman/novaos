@@ -1,4 +1,3 @@
 @echo off
 cd /d "%~dp0"
-if not exist node_modules\electron call npm install
-call npm run fullscreen
+call "%~dp0Start NovaOS.bat" --fullscreen

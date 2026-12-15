@@ -11,8 +11,18 @@ if errorlevel 1 (
   exit /b 1
 )
 if not exist node_modules\electron (
-  echo First start: installing Electron, please wait...
-  call npm install
+  echo First start: installing the NovaOS engine ^(Electron^), please wait...
+  call npm install --no-audit --no-fund
   if errorlevel 1 ( echo Install failed. & pause & exit /b 1 )
 )
-call npm start
+if not exist .engine-update goto engine_ok
+set /p NOVA_ENGINE=<.engine-update
+echo Updating the NovaOS engine to Electron %NOVA_ENGINE% (security fixes)...
+call npm install --no-audit --no-fund electron@%NOVA_ENGINE%
+del .engine-update
+:engine_ok
+if not exist node_modules\electron\dist\electron.exe (
+  echo Downloading the NovaOS engine program, please wait...
+  call node node_modules\electron\install.js
+)
+start "" node_modules\electron\dist\electron.exe . %*

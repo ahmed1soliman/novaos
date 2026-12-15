@@ -183,6 +183,10 @@ case "$ACTION" in
     REPO="$(cat /etc/novaos/update-repo 2>/dev/null)"; KEY=/etc/novaos/update-key.pem
     [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [ -f "$KEY" ] || { echo "Update channel is not configured."; exit 1; }
     CUR="$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' /opt/novaos/package.json | head -1)"
+    if [ "$MODE" != check ] && [ ! -x /opt/novaos/node_modules/electron/dist/electron ]; then
+      say "Repairing the NovaOS engine (Electron program missing)"
+      (cd /opt/novaos && npm install --no-audit --no-fund --omit=dev && node node_modules/electron/install.js) || echo "Engine repair failed (internet needed)."
+    fi
     T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
     B="${NOVAOS_UPDATE_BASE:-https://github.com/$REPO/releases}"   # override only for testing
     vfy() { base64 -d "$2" > "$T/sig.bin" 2>/dev/null && openssl pkeyutl -verify -pubin -inkey "$KEY" -rawin -in "$1" -sigfile "$T/sig.bin" >/dev/null 2>&1; }
@@ -215,10 +219,11 @@ case "$ACTION" in
       chmod 755 /usr/local/bin/novados /usr/local/bin/novaos-* /usr/local/sbin/novaos-* 2>/dev/null
       systemctl daemon-reload
     fi
+    [ -x /opt/novaos/node_modules/electron/dist/electron ] || (cd /opt/novaos && node node_modules/electron/install.js)
     INST="$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' /opt/novaos/node_modules/electron/package.json 2>/dev/null | head -1)"
     if [[ "$ELEC" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$ELEC" != "$INST" ]; then
       say "Updating the browser engine: Electron $INST -> $ELEC"
-      (cd /opt/novaos && npm install --no-audit --no-fund --omit=dev "electron@$ELEC") || echo "Engine update failed; it will be tried again next time."
+      (cd /opt/novaos && npm install --no-audit --no-fund --omit=dev "electron@$ELEC" && node node_modules/electron/install.js) || echo "Engine update failed; it will be tried again next time."
       chmod 4755 /opt/novaos/node_modules/electron/dist/chrome-sandbox 2>/dev/null
     fi
     echo "$NEW" > /var/lib/novaos/updated-to
