@@ -124,8 +124,8 @@ Windows `.sys` drivers only work inside the Windows kernel, so no other OS can l
 
 ### Publishing a new version
 1. Change `"version"` in `package.json` (e.g. 1.5.1) and add a `## 1.5.1` section to `CHANGELOG.md`.
-2. Commit and push a tag: `git tag v1.5.1 && git push origin main v1.5.1` (or ask Claude to do it).
-3. GitHub Actions tests, signs and publishes the release. Every NovaOS PC picks it up within a day.
+2. Commit and push to `main` (or ask Claude to do it).
+3. GitHub Actions sees the new version, tests, signs and publishes release `v1.5.1`. Every NovaOS PC picks it up within a day. Pushes that do not change the version publish nothing.
 
 ---
 

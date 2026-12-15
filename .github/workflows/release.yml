@@ -1,15 +1,17 @@
 # =====================================================================
 #  NovaOS release pipeline
-#  Push a tag like v1.5.0 (must match package.json) and GitHub will:
+#  Raise "version" in package.json and push to main. If no release with that
+#  version exists yet, GitHub will:
 #    1. test NovaOS on the newest Electron (opens every app, fails on errors)
 #    2. package it, sign it with the secret NOVAOS_SIGNING_KEY (Ed25519)
-#    3. publish a release that every NovaOS PC installs automatically
+#    3. publish release v<version> (tag created automatically), which every
+#       NovaOS PC installs automatically
 # =====================================================================
 name: Release NovaOS
 
 on:
   push:
-    tags: ['v*.*.*']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -26,16 +28,22 @@ jobs:
           node-version: '22'
 
       - name: Check version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          P=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then
-            V="${GITHUB_REF_NAME#v}"
-            [ "$V" = "$P" ] || { echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version $P"; exit 1; }
-          else V="$P"; fi
+          V=$(node -p "require('./package.json').version")
           echo "V=$V" >> "$GITHUB_ENV"
-          echo "ELECTRON=$(npm view electron version)" >> "$GITHUB_ENV"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "Release v$V already exists - nothing to publish (raise the version in package.json to publish a new one)."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "ELECTRON=$(npm view electron version)" >> "$GITHUB_ENV"
+          fi
 
       - name: Self-test on the newest Electron
+        if: steps.ver.outputs.skip == 'false'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgtk-3-0t64 libnss3 libxss1 libasound2t64 libgbm1 >/dev/null 2>&1 || \
           sudo apt-get install -y -qq xvfb libgtk-3-0 libnss3 libxss1 libasound2 libgbm1 >/dev/null
@@ -44,6 +52,7 @@ jobs:
           grep -q "errors=0" selftest.log
 
       - name: Package
+        if: steps.ver.outputs.skip == 'false'
         run: |
           TAR="novaos-${V}.tar.gz"
           tar --owner=0 --group=0 --exclude=node_modules -czf "$TAR" app electron iso package.json README.md LICENSE CHANGELOG.md *.bat
@@ -62,6 +71,7 @@ jobs:
           cat latest.json
 
       - name: Sign
+        if: steps.ver.outputs.skip == 'false'
         env:
           NOVAOS_SIGNING_KEY: ${{ secrets.NOVAOS_SIGNING_KEY }}
         run: |
@@ -78,8 +88,9 @@ jobs:
           shred -u key.pem sig.bin
 
       - name: Publish release
+        if: steps.ver.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "v${V}" "$TAR" "$TAR.sig" latest.json latest.json.sig \
-            --title "NovaOS ${V}" --notes-file notes.txt --latest
+            --title "NovaOS ${V}" --notes-file notes.txt --latest --target "${GITHUB_SHA}"
