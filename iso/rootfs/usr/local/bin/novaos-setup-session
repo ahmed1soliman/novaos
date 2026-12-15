@@ -1,0 +1,5 @@
+#!/bin/sh
+# X session that only runs the NovaOS installer (NovaDOS command SETUP)
+xsetroot -solid "#0b1023" 2>/dev/null
+openbox &
+sudo -n -E calamares

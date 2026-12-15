@@ -1,0 +1,5 @@
+# NovaOS: on the first console start NovaDOS (which starts the desktop)
+[ -f ~/.bashrc ] && . ~/.bashrc
+if [ -z "$DISPLAY" ] && [ -z "$NOVADOS_SHELL" ] && [ "$(tty)" = "/dev/tty1" ]; then
+  exec /usr/local/bin/novados
+fi

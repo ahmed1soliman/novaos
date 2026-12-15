@@ -1,0 +1,14 @@
+// NovaOS: local users may power off / restart / sleep from the NovaOS Start menu,
+// and change network settings (Wi-Fi, IPv4/IPv6, DNS) in Network & Internet.
+polkit.addRule(function(action, subject) {
+  if (!subject.local || !subject.active) return;
+  if (action.id.indexOf("org.freedesktop.login1.power-off") == 0 ||
+      action.id.indexOf("org.freedesktop.login1.reboot") == 0 ||
+      action.id.indexOf("org.freedesktop.login1.suspend") == 0) {
+    return polkit.Result.YES;
+  }
+  if (action.id.indexOf("org.freedesktop.NetworkManager.") == 0 &&
+      (subject.isInGroup("sudo") || subject.isInGroup("netdev"))) {
+    return polkit.Result.YES;
+  }
+});

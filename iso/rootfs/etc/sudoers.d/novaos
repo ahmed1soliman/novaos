@@ -1,0 +1,20 @@
+# NovaOS admin helper permissions (NovaOS 1.4)
+# Actions that only make the PC SAFER (or only read status) run without a password.
+# Everything that installs/removes software, changes accounts or weakens
+# protection asks for the user's password (like Windows UAC).
+Cmnd_Alias NOVA_SAFE = /usr/local/sbin/novaos-admin update, \
+                       /usr/local/sbin/novaos-admin firmware, \
+                       /usr/local/sbin/novaos-admin wine, \
+                       /usr/local/sbin/novaos-admin av-update, \
+                       /usr/local/sbin/novaos-admin av-scan *, \
+                       /usr/local/sbin/novaos-admin av-quarantine *, \
+                       /usr/local/sbin/novaos-admin quarantine-list, \
+                       /usr/local/sbin/novaos-admin quarantine-delete *, \
+                       /usr/local/sbin/novaos-admin fw-status, \
+                       /usr/local/sbin/novaos-admin fw-enable, \
+                       /usr/local/sbin/novaos-admin av-realtime on, \
+                       /usr/local/sbin/novaos-admin dns-protect on, \
+                       /usr/local/sbin/novaos-admin auto-updates on, \
+                       /usr/local/sbin/novaos-admin novaos-update *
+%sudo ALL=(root) NOPASSWD: NOVA_SAFE
+%sudo ALL=(root) /usr/local/sbin/novaos-admin

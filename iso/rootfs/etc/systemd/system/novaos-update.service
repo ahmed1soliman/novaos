@@ -1,0 +1,9 @@
+[Unit]
+Description=NovaOS: install signed NovaOS updates
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/novaos-admin novaos-update auto
+Nice=10

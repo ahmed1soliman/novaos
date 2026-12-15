@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+# =====================================================================
+#  NovaDOS 1.5 - the DOS-style start-up stage of NovaOS
+#  Runs on tty1 when the PC starts. After 3 seconds it starts the NovaOS
+#  desktop (like Windows 95/98 started from DOS). F8 = startup menu,
+#  Esc = stay at the C:\> prompt. Leaving the desktop returns here.
+#  Drives: C:\ = your home folder, Z:\ = the whole system.
+# =====================================================================
+import os, sys, shutil, subprocess, time, datetime, select, termios, tty, glob, fnmatch
+
+VERSION = "NovaDOS 1.5"
+HOME = os.path.expanduser("~")
+DRIVES = {"C": HOME, "Z": "/"}
+FLAG_DOS, FLAG_OFF = "/tmp/novaos-exit-to-dos", "/tmp/novaos-poweroff"
+cwd = {"drive": "C", "path": ""}          # path relative to the drive root, using "\"
+
+# ---------------- colours ----------------
+def c(code, text): return f"\033[{code}m{text}\033[0m"
+GREY, WHITE, CYAN, YELLOW, RED, GREEN = "37", "97", "96", "93", "91", "92"
+
+# ---------------- path helpers ----------------
+def to_unix(dos):
+    """C:\\Docs\\a.txt -> /home/user/Docs/a.txt (relative paths use the current folder)."""
+    dos = dos.strip().strip('"')
+    drive, rest = cwd["drive"], dos
+    if len(dos) >= 2 and dos[1] == ":":
+        drive, rest = dos[0].upper(), dos[2:]
+        if drive not in DRIVES: raise OSError(f"Invalid drive specification {drive}:")
+        base = [] if rest.startswith("\\") or rest.startswith("/") or drive != cwd["drive"] else split(cwd["path"])
+    elif rest.startswith("\\") or rest.startswith("/"):
+        base = []
+    else:
+        base = split(cwd["path"])
+    parts = base[:]
+    for p in rest.replace("/", "\\").split("\\"):
+        if p in ("", "."): continue
+        if p == "..":
+            if parts: parts.pop()
+        else: parts.append(p)
+    return drive, parts, os.path.join(DRIVES[drive], *parts) if parts else DRIVES[drive]
+
+def split(p): return [x for x in p.split("\\") if x]
+def prompt(): return f"{cwd['drive']}:\\{cwd['path']}>"
+
+# ---------------- key input with timeout ----------------
+def read_key(timeout):
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        r, _, _ = select.select([fd], [], [], timeout)
+        if not r: return None
+        k = os.read(fd, 1)
+        if k == b"\x1b":
+            r, _, _ = select.select([fd], [], [], 0.05)
+            if r: k += os.read(fd, 8)
+        return k
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+# ---------------- starting the desktop ----------------
+def tty_vt():
+    try:
+        t = os.ttyname(0)
+        if t.startswith("/dev/tty") and t[8:].isdigit(): return "vt" + t[8:]
+    except OSError: pass
+    return None
+
+def start_desktop(mode="normal", client="/usr/local/bin/novaos-session"):
+    for f in (FLAG_DOS, FLAG_OFF):
+        try: os.remove(f)
+        except OSError: pass
+    print(c(WHITE, "\nStarting NovaOS" + (" in safe mode" if mode == "safe" else "") + "..."))
+    vt = tty_vt()
+    if not shutil.which("startx"):
+        print(c(RED, "The graphics system (X) is not installed.")); return
+    args = ["startx", client, mode, "--"] + ([vt] if vt else [])
+    with open("/tmp/novaos-x.log", "w") as log:
+        code = subprocess.call(args, stdout=log, stderr=log)
+    os.system("clear")
+    if os.path.exists(FLAG_OFF):
+        print("NovaOS is shutting down...")
+        time.sleep(30); return
+    if os.path.exists(FLAG_DOS):
+        print(c(GREY, "NovaOS has ended. Type WIN to start it again.\n"))
+    else:
+        print(c(YELLOW, f"NovaOS stopped unexpectedly (code {code}). See Z:\\tmp\\novaos-x.log"))
+        print(c(GREY, "Type WIN to try again, or SAFE to start in safe mode.\n"))
+
+# ---------------- boot sequence ----------------
+def banner():
+    os.system("clear")
+    mem = 0
+    try:
+        with open("/proc/meminfo") as f: mem = int(f.readline().split()[1]) // 1024
+    except Exception: pass
+    print(c(WHITE, f"{VERSION}") + c(GREY, "   (C) NovaOS project"))
+    print(c(GREY, f"Memory test: {mem} MB OK"))
+    print()
+
+def startup_menu():
+    while True:
+        os.system("clear")
+        print(c(WHITE, "\n     NovaOS Startup Menu"))
+        print(c(WHITE, "     ===================\n"))
+        for i, t in enumerate(["Normal", "Safe mode (basic graphics)", "Command prompt only", "Install NovaOS to the hard disk",
+                               "Restart", "Shut down"], 1):
+            print(f"     {i}. {t}")
+        k = input("\n     Enter a choice: ").strip() or "1"
+        if k == "1": return "normal"
+        if k == "2": return "safe"
+        if k == "3": return "prompt"
+        if k == "4": return "setup"
+        if k == "5": subprocess.call(["systemctl", "reboot"]); return "prompt"
+        if k == "6": subprocess.call(["systemctl", "poweroff"]); return "prompt"
+
+def boot():
+    banner()
+    cmdline = ""
+    try: cmdline = open("/proc/cmdline").read()
+    except OSError: pass
+    if "novaos.dos" in cmdline or os.path.exists("/tmp/novaos-booted"):
+        return "prompt"
+    open("/tmp/novaos-booted", "w").close()
+    if "novaos.safe" in cmdline: return "safe"
+    for n in (3, 2, 1):
+        sys.stdout.write(f"\rStarting NovaOS...   F8 = startup menu,  Esc = command prompt   ({n}) ")
+        sys.stdout.flush()
+        k = read_key(1)
+        if k is None: continue
+        if k in (b"\x1b[19~", b"\x1b[[H") or k.startswith(b"\x1b[19"): print(); return startup_menu()
+        if k == b"\x1b": print(); return "prompt"
+        print(); return startup_menu()
+    print()
+    return "normal"
+
+# ---------------- commands ----------------
+def fmt_size(n):
+    return f"{n:,}".rjust(14)
+
+def cmd_dir(arg):
+    wide = "/w" in arg.lower()
+    arg = arg.replace("/w", "").replace("/W", "").strip()
+    pattern = None
+    drive, parts, path = to_unix(arg or ".")
+    if not os.path.isdir(path):
+        pattern = os.path.basename(path); path = os.path.dirname(path)
+    shown = "\\".join(parts if not pattern else parts[:-1])
+    print(f"\n Volume in drive {drive} is {'NOVAOS' if drive == 'C' else 'SYSTEM'}")
+    print(f" Directory of {drive}:\\{shown}\n")
+    files = dirs = total = 0
+    names = sorted(os.listdir(path), key=str.lower)
+    if pattern: names = [n for n in names if fnmatch.fnmatch(n.lower(), pattern.lower())]
+    row = []
+    for n in names:
+        if n.startswith("."): continue
+        p = os.path.join(path, n)
+        try: st = os.stat(p)
+        except OSError: continue
+        isdir = os.path.isdir(p)
+        if isdir: dirs += 1
+        else: files += 1; total += st.st_size
+        if wide:
+            row.append((f"[{n}]" if isdir else n)[:18].ljust(19))
+            if len(row) == 4: print("".join(row)); row = []
+        else:
+            t = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y  %H:%M")
+            print(f"{t}    {c(CYAN, '<DIR>         ') if isdir else fmt_size(st.st_size)} {n}")
+    if row: print("".join(row))
+    free = shutil.disk_usage(path).free
+    print(f"{files:>16} File(s) {fmt_size(total)} bytes\n{dirs:>16} Dir(s)  {fmt_size(free)} bytes free\n")
+
+def cmd_cd(arg):
+    if not arg: print(f"{cwd['drive']}:\\{cwd['path']}"); return
+    drive, parts, path = to_unix(arg)
+    if not os.path.isdir(path): print("Invalid directory"); return
+    cwd["drive"], cwd["path"] = drive, "\\".join(parts)
+
+def cmd_type(arg):
+    _, _, p = to_unix(arg)
+    with open(p, errors="replace") as f: print(f.read())
+
+def two_args(arg):
+    import shlex
+    a = shlex.split(arg.replace("\\", "\\\\"))
+    if len(a) < 2: raise OSError("Required parameter missing")
+    return to_unix(a[0])[2], to_unix(a[1])[2]
+
+def cmd_copy(arg):
+    src, dst = two_args(arg)
+    if os.path.isdir(dst): dst = os.path.join(dst, os.path.basename(src))
+    (shutil.copytree if os.path.isdir(src) else shutil.copy2)(src, dst)
+    print("        1 file(s) copied.")
+
+def cmd_move(arg):
+    src, dst = two_args(arg); shutil.move(src, dst); print("        1 file(s) moved.")
+
+def cmd_ren(arg):
+    import shlex
+    a = shlex.split(arg.replace("\\", "\\\\"))
+    if len(a) < 2: raise OSError("Required parameter missing")
+    src = to_unix(a[0])[2]; os.rename(src, os.path.join(os.path.dirname(src), a[1]))
+
+def cmd_del(arg):
+    _, _, p = to_unix(arg)
+    targets = glob.glob(p) if any(x in p for x in "*?") else [p]
+    if not targets: print("File not found"); return
+    for t in targets:
+        if os.path.isdir(t): print(f"{os.path.basename(t)} is a directory, use RD"); continue
+        os.remove(t)
+
+def cmd_rd(arg):
+    _, _, p = to_unix(arg.replace("/s", "").replace("/S", "").strip())
+    if "/s" in arg.lower():
+        if input(f"{arg.split()[0]}, Are you sure (Y/N)? ").lower().startswith("y"): shutil.rmtree(p)
+    else: os.rmdir(p)
+
+def cmd_mem(_):
+    info = {}
+    with open("/proc/meminfo") as f:
+        for l in f: k, v = l.split(":"); info[k] = int(v.split()[0]) // 1024
+    print(f"\n  Total memory   {info['MemTotal']:>8} MB\n  Free memory    {info['MemAvailable']:>8} MB\n")
+
+def cmd_ver(_):
+    print(f"\n{VERSION}  (NovaOS 1.5 on Linux {os.uname().release})\n")
+
+def cmd_drivers(_):
+    if not shutil.which("lspci"): print("lspci is not installed"); return
+    out = subprocess.run(["lspci", "-k"], capture_output=True, text=True).stdout
+    dev = None
+    for line in out.splitlines():
+        if not line.startswith("\t"): dev = line.split(" ", 1)[1]; drv = None; continue
+        if "Kernel driver in use" in line: print(c(GREEN, "OK  ") + f"{dev[:60]:60} {line.split(':')[1].strip()}")
+    print(c(GREY, "\nTo install missing drivers type UPDATE DRIVERS, or use Device Manager in NovaOS.\n"))
+
+def admin(action):
+    if not os.path.exists("/usr/local/sbin/novaos-admin"): print("novaos-admin is missing"); return
+    subprocess.call(["sudo", "/usr/local/sbin/novaos-admin", action])
+
+def cmd_update(arg):
+    a = (arg or "").lower().strip()
+    admin({"drivers": "drivers", "firmware": "firmware", "wine": "wine"}.get(a, "update"))
+
+def cmd_help(_):
+    print(c(WHITE, "\nNovaDOS commands") + """
+  WIN / NOVA        start the NovaOS desktop        SAFE      start in safe mode
+  SETUP             install NovaOS to the hard disk (from the USB/ISO)
+  DIR [/W]          list files                      CD <dir>  change folder (CD .. / C: / Z:)
+  MD / RD [/S]      make / remove folder            DEL       delete file(s), * and ? allowed
+  COPY a b          copy                            MOVE a b  move          REN a b  rename
+  TYPE file         show a text file                EDIT file edit a text file
+  CLS  VER  MEM  DATE  TIME  VOL  ECHO
+  DRIVERS           show devices and their drivers
+  UPDATE [DRIVERS|FIRMWARE|WINE]   system / driver / firmware / Wine updates
+  RESTART  SHUTDOWN  EXIT          LINUX  open the Linux shell (advanced)
+Drives:  C:\\ = your files     Z:\\ = whole system
+""")
+
+def run_command(line):
+    line = line.strip()
+    if not line: return
+    if len(line) == 2 and line[1] == ":":
+        d = line[0].upper()
+        if d in DRIVES: cwd["drive"], cwd["path"] = d, ""
+        else: print("Invalid drive specification")
+        return
+    cmd, _, arg = line.partition(" ")
+    for sep in ("\\", "."):
+        if cmd.lower().startswith("cd" + sep): cmd, arg = "cd", cmd[2:] + arg
+    cmd, arg = cmd.lower(), arg.strip()
+    table = {
+        "dir": cmd_dir, "ls": cmd_dir, "cd": cmd_cd, "chdir": cmd_cd, "type": cmd_type, "copy": cmd_copy, "move": cmd_move,
+        "ren": cmd_ren, "rename": cmd_ren, "del": cmd_del, "erase": cmd_del, "rd": cmd_rd, "rmdir": cmd_rd,
+        "md": lambda a: os.makedirs(to_unix(a)[2]), "mkdir": lambda a: os.makedirs(to_unix(a)[2]),
+        "cls": lambda a: os.system("clear"), "ver": cmd_ver, "mem": cmd_mem, "help": cmd_help, "?": cmd_help,
+        "date": lambda a: print("Current date is " + datetime.date.today().strftime("%a %d/%m/%Y")),
+        "time": lambda a: print("Current time is " + datetime.datetime.now().strftime("%H:%M:%S")),
+        "vol": lambda a: print(f" Volume in drive {cwd['drive']} is {'NOVAOS' if cwd['drive'] == 'C' else 'SYSTEM'}"),
+        "echo": lambda a: print(a),
+        "edit": lambda a: subprocess.call(["nano", to_unix(a)[2]] if a else ["nano"]),
+        "win": lambda a: start_desktop("normal"), "nova": lambda a: start_desktop("normal"), "safe": lambda a: start_desktop("safe"),
+        "setup": lambda a: start_desktop("setup", "/usr/local/bin/novaos-setup-session"),
+        "drivers": cmd_drivers, "update": cmd_update,
+        "restart": lambda a: subprocess.call(["systemctl", "reboot"]), "reboot": lambda a: subprocess.call(["systemctl", "reboot"]),
+        "shutdown": lambda a: subprocess.call(["systemctl", "poweroff"]),
+        "linux": lambda a: subprocess.call(["bash", "-l"], env={**os.environ, "NOVADOS_SHELL": "1"}), "bash": lambda a: subprocess.call(["bash"]),
+    }
+    if cmd == "exit": sys.exit(0)
+    if cmd in table:
+        try: table[cmd](arg)
+        except FileNotFoundError: print("File not found")
+        except PermissionError: print("Access denied")
+        except FileExistsError: print("A subdirectory or file already exists")
+        except OSError as e: print(e.strerror or str(e))
+        return
+    print("Bad command or file name")
+
+def main():
+    try:
+        import readline  # noqa: F401  (arrow keys + history)
+    except ImportError:
+        pass
+    mode = boot()
+    if mode in ("normal", "safe"): start_desktop(mode)
+    elif mode == "setup": start_desktop("setup", "/usr/local/bin/novaos-setup-session")
+    else: print(c(GREY, "Type HELP for a list of commands, WIN to start NovaOS.\n"))
+    while True:
+        try:
+            line = input(prompt())
+        except KeyboardInterrupt:
+            print("^C"); continue
+        except EOFError:
+            print(); continue
+        run_command(line)
+
+if __name__ == "__main__":
+    main()

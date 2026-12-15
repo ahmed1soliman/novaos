@@ -1,0 +1,85 @@
+# =====================================================================
+#  NovaOS release pipeline
+#  Push a tag like v1.5.0 (must match package.json) and GitHub will:
+#    1. test NovaOS on the newest Electron (opens every app, fails on errors)
+#    2. package it, sign it with the secret NOVAOS_SIGNING_KEY (Ed25519)
+#    3. publish a release that every NovaOS PC installs automatically
+# =====================================================================
+name: Release NovaOS
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check version
+        run: |
+          P=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            V="${GITHUB_REF_NAME#v}"
+            [ "$V" = "$P" ] || { echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version $P"; exit 1; }
+          else V="$P"; fi
+          echo "V=$V" >> "$GITHUB_ENV"
+          echo "ELECTRON=$(npm view electron version)" >> "$GITHUB_ENV"
+
+      - name: Self-test on the newest Electron
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgtk-3-0t64 libnss3 libxss1 libasound2t64 libgbm1 >/dev/null 2>&1 || \
+          sudo apt-get install -y -qq xvfb libgtk-3-0 libnss3 libxss1 libasound2 libgbm1 >/dev/null
+          npm install --no-audit --no-fund "electron@${ELECTRON}"
+          xvfb-run -a npx electron . --no-sandbox --novaos-selftest | tee selftest.log
+          grep -q "errors=0" selftest.log
+
+      - name: Package
+        run: |
+          TAR="novaos-${V}.tar.gz"
+          tar --owner=0 --group=0 --exclude=node_modules -czf "$TAR" app electron iso package.json README.md LICENSE CHANGELOG.md *.bat
+          SUM=$(sha256sum "$TAR" | cut -d' ' -f1)
+          NOTES=$(awk -v v="## ${V}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md | head -c 1500)
+          [ -n "$NOTES" ] || NOTES="NovaOS ${V}"
+          printf '%s' "$NOTES" > notes.txt
+          python3 - "$V" "$TAR" "$SUM" "$ELECTRON" <<'PY'
+          import json, sys, datetime
+          v, tar, s, e = sys.argv[1:5]
+          json.dump({"version": v, "tarball": tar, "sha256": s, "electron": e,
+                     "date": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     "notes": open("notes.txt").read()}, open("latest.json", "w"), indent=2)
+          PY
+          echo "TAR=$TAR" >> "$GITHUB_ENV"
+          cat latest.json
+
+      - name: Sign
+        env:
+          NOVAOS_SIGNING_KEY: ${{ secrets.NOVAOS_SIGNING_KEY }}
+        run: |
+          [ -n "$NOVAOS_SIGNING_KEY" ] || { echo "::error::The secret NOVAOS_SIGNING_KEY is missing (Settings > Secrets and variables > Actions)"; exit 1; }
+          umask 077
+          printf '%s\n' "$NOVAOS_SIGNING_KEY" > key.pem
+          for f in "$TAR" latest.json; do
+            openssl pkeyutl -sign -inkey key.pem -rawin -in "$f" -out sig.bin
+            base64 -w0 sig.bin > "$f.sig"
+            # make sure the secret key matches the public key built into NovaOS
+            openssl pkeyutl -verify -pubin -inkey iso/rootfs/etc/novaos/update-key.pem -rawin -in "$f" -sigfile sig.bin \
+              || { echo "::error::NOVAOS_SIGNING_KEY does not match the public key in iso/rootfs/etc/novaos/update-key.pem"; shred -u key.pem; exit 1; }
+          done
+          shred -u key.pem sig.bin
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${V}" "$TAR" "$TAR.sig" latest.json latest.json.sig \
+            --title "NovaOS ${V}" --notes-file notes.txt --latest

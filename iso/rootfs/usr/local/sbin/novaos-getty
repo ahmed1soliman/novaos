@@ -1,0 +1,8 @@
+#!/bin/sh
+# tty1: sign in the first user automatically (the live user "nova" on the USB,
+# or the user created by the installer). Create /etc/novaos/no-autologin to ask for a password.
+U=$(getent passwd 1000 | cut -d: -f1)
+if [ -n "$U" ] && [ ! -e /etc/novaos/no-autologin ]; then
+  exec /sbin/agetty --autologin "$U" --noclear "$1" "$2"
+fi
+exec /sbin/agetty --noclear "$1" "$2"

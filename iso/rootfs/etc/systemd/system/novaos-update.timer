@@ -1,0 +1,11 @@
+[Unit]
+Description=NovaOS: daily check for NovaOS updates
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1d
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

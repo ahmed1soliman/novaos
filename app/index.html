@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NovaOS</title>
+<link rel="stylesheet" href="css/system.css">
+</head>
+<body class="dark">
+
+<!-- Boot screen -->
+<div id="boot">
+  <div class="boot-logo"></div>
+  <div class="boot-name">NovaOS</div>
+  <div class="boot-spinner"></div>
+</div>
+
+<!-- Lock / login screen -->
+<div id="lock" class="hidden">
+  <div class="lock-clock">
+    <div id="lock-time">00:00</div>
+    <div id="lock-date"></div>
+  </div>
+  <div class="lock-login hidden" id="lock-login">
+    <div class="avatar big" id="lock-avatar">A</div>
+    <div class="lock-user" id="lock-user">User</div>
+    <input type="password" id="lock-pass" placeholder="PIN (leave empty)" autocomplete="off">
+    <button id="lock-go">Sign in &rarr;</button>
+  </div>
+  <div class="lock-hint" id="lock-hint">Click or press any key to unlock</div>
+</div>
+
+<!-- Desktop -->
+<div id="desktop">
+  <div id="desktop-icons"></div>
+  <div id="windows"></div>
+  <div id="snap-preview" class="hidden"></div>
+</div>
+
+<!-- Start menu -->
+<div id="start-menu" class="panel hidden">
+  <input id="start-search" type="text" placeholder="Type here to search apps and files">
+  <div class="start-section-title">Pinned</div>
+  <div id="start-apps" class="start-grid"></div>
+  <div class="start-section-title hidden" id="start-linux-title">Linux apps</div>
+  <div id="start-linux" class="start-programs hidden"></div>
+  <div class="start-section-title hidden" id="start-prog-title">Windows programs</div>
+  <div id="start-programs" class="start-programs hidden"></div>
+  <div class="start-section-title" id="start-recent-title">Recent files</div>
+  <div id="start-recent" class="start-recent"></div>
+  <div class="start-footer">
+    <div class="start-user"><div class="avatar" id="start-avatar">A</div><span id="start-username">User</span></div>
+    <div class="start-power">
+      <button data-power="lock" title="Lock">&#128274;</button>
+      <button data-power="toDos" title="Exit to NovaDOS" id="power-dos" class="hidden">C:\&gt;</button>
+      <button data-power="restart" title="Restart">&#8635;</button>
+      <button data-power="shutdown" title="Shut down">&#9211;</button>
+    </div>
+  </div>
+</div>
+
+<!-- Calendar flyout -->
+<div id="calendar-flyout" class="panel hidden"></div>
+
+<!-- Quick settings flyout -->
+<div id="quick-flyout" class="panel hidden">
+  <div class="qs-grid">
+    <button class="qs-tile on" data-qs="wifi">&#128246;<span>Wi-Fi</span></button>
+    <button class="qs-tile" data-qs="bt">&#10033;<span>Bluetooth</span></button>
+    <button class="qs-tile" data-qs="theme">&#9681;<span>Dark mode</span></button>
+    <button class="qs-tile" data-qs="night">&#9790;<span>Night light</span></button>
+  </div>
+  <label class="qs-slider">&#128266; <input type="range" id="qs-volume" min="0" max="100" value="60"></label>
+  <label class="qs-slider">&#9728; <input type="range" id="qs-bright" min="30" max="100" value="100"></label>
+  <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
+    <button class="btn outline" id="qs-network">&#127760; Network</button>
+    <button class="btn outline" id="qs-control">&#127899; Control Panel</button>
+  </div>
+</div>
+
+<!-- Taskbar -->
+<div id="taskbar">
+  <div class="tb-left">
+    <button class="tb-btn" id="tb-widgets" title="Show desktop">&#9636;</button>
+  </div>
+  <div class="tb-center">
+    <button class="tb-btn" id="tb-start" title="Start"><span class="logo-mini"></span></button>
+    <button class="tb-btn" id="tb-search" title="Search">&#128269;</button>
+    <div id="tb-apps"></div>
+  </div>
+  <div class="tb-right">
+    <button class="tb-tray" id="tb-shield" title="Security Center">&#128737;&#65039;</button>
+    <button class="tb-tray" id="tb-quick" title="Quick settings">&#128246; &#128266; <span id="tb-battery">&#128267;</span></button>
+    <button class="tb-tray clock" id="tb-clock"><span id="tb-time"></span><span id="tb-date"></span></button>
+    <div id="tb-showdesk" title="Show desktop"></div>
+  </div>
+</div>
+
+<!-- Context menu, notifications, dialogs -->
+<div id="ctx-menu" class="panel hidden"></div>
+<div id="toasts"></div>
+<div id="night-overlay"></div>
+<div id="bright-overlay"></div>
+<div id="shutdown-screen" class="hidden"><div class="boot-spinner"></div><div id="shutdown-text">Shutting down</div></div>
+
+<script src="js/util.js"></script>
+<script src="js/vfs.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/wm.js"></script>
+<script src="js/apps/explorer.js"></script>
+<script src="js/apps/notepad.js"></script>
+<script src="js/apps/calculator.js"></script>
+<script src="js/apps/terminal.js"></script>
+<script src="js/apps/paint.js"></script>
+<script src="js/apps/settingsapp.js"></script>
+<script src="js/apps/taskmgr.js"></script>
+<script src="js/apps/browser.js"></script>
+<script src="js/apps/minesweeper.js"></script>
+<script src="js/apps/about.js"></script>
+<script src="js/apps/installer.js"></script>
+<script src="js/apps/devmgr.js"></script>
+<script src="js/apps/updates.js"></script>
+<script src="js/apps/store.js"></script>
+<script src="js/apps/security.js"></script>
+<script src="js/apps/network.js"></script>
+<script src="js/apps/controlpanel.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>

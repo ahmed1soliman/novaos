@@ -1,0 +1,28 @@
+{
+  "name": "novaos",
+  "version": "1.5.0",
+  "description": "NovaOS - a Windows-style desktop system written in HTML/JS",
+  "main": "electron/main.js",
+  "author": "NovaOS project (github.com/ahmed1soliman/novaos)",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "fullscreen": "electron . --fullscreen",
+    "kiosk": "electron . --kiosk",
+    "dist-win": "electron-builder --win portable",
+    "dist-linux": "electron-builder --linux dir"
+  },
+  "dependencies": {
+    "electron": ">=33.2.0"
+  },
+  "devDependencies": {
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "org.novaos.desktop",
+    "productName": "NovaOS",
+    "files": ["app/**", "electron/**", "package.json"],
+    "win": { "target": "portable" },
+    "linux": { "target": "dir" }
+  }
+}

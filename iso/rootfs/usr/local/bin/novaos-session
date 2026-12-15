@@ -1,0 +1,13 @@
+#!/bin/sh
+# NovaOS X session (started by NovaDOS through startx). $1 = normal | safe
+MODE="${1:-normal}"
+xset s off -dpms s noblank 2>/dev/null
+xsetroot -solid black 2>/dev/null
+# window manager for Windows programs (Wine) - keeps the NovaOS taskbar visible
+openbox &
+# mount USB sticks automatically (they appear as D:, E: ... in NovaOS)
+command -v udiskie >/dev/null && udiskie --no-tray --no-notify &
+ARGS="--session"
+[ "$MODE" = "safe" ] && ARGS="$ARGS --safe --disable-gpu"
+cd /opt/novaos
+exec /opt/novaos/node_modules/electron/dist/electron /opt/novaos $ARGS --no-sandbox

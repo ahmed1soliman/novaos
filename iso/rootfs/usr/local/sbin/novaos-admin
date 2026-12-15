@@ -1,0 +1,229 @@
+#!/bin/bash
+# NovaOS administration helper - run as root through sudo by NovaOS Update,
+# Device Manager and NovaDOS. Only the fixed actions below are allowed.
+set -o pipefail
+export DEBIAN_FRONTEND=noninteractive
+export LANG=C.UTF-8
+ACTION="$1"
+QDIR=/var/lib/novaos/quarantine
+
+say() { echo; echo "==> $*"; }
+net_ok() { getent hosts deb.debian.org >/dev/null 2>&1 || { echo "No internet connection. Connect to a network and try again."; exit 2; }; }
+case "$ACTION" in update|drivers|firmware|wine|pkg-install|deb-install|flatpak-install) [ -d /run/live/medium ] && echo "Note: you are running NovaOS from the USB/ISO. Changes are lost after restart unless NovaOS is installed.";; esac
+
+case "$ACTION" in
+  update)
+    net_ok
+    say "Downloading the list of updates"; apt-get update || exit 1
+    say "Installing updates (system, kernel, drivers, apps)"; apt-get -y -o Dpkg::Options::=--force-confold full-upgrade || exit 1
+    apt-get -y autoremove
+    say "Done. Restart the PC if the kernel was updated." ;;
+  drivers)
+    net_ok
+    say "Updating package lists"; apt-get update || exit 1
+    if command -v isenkram-autoinstall-firmware >/dev/null; then
+      say "Installing firmware needed by your hardware"; isenkram-autoinstall-firmware || true
+    fi
+    if command -v isenkram-lookup >/dev/null; then
+      PKGS=$(isenkram-lookup 2>/dev/null | tr '\n' ' ')
+      if [ -n "$PKGS" ]; then say "Drivers/packages that match your hardware: $PKGS"; apt-get install -y $PKGS || true
+      else echo "No extra drivers are needed for your hardware."; fi
+    fi
+    if lspci 2>/dev/null | grep -qi 'vga.*nvidia'; then
+      say "NVIDIA graphics found"
+      apt-get install -y nvidia-detect >/dev/null 2>&1
+      NV=$(nvidia-detect 2>/dev/null | grep -o 'nvidia-[a-z0-9-]*driver[a-z0-9-]*' | head -1)
+      [ -n "$NV" ] && { echo "Installing $NV (restart needed)"; apt-get install -y linux-headers-amd64 "$NV" || true; }
+    fi
+    if lspci -nn 2>/dev/null | grep -qi 'network.*broadcom'; then
+      say "Broadcom Wi-Fi found"; apt-get install -y broadcom-sta-dkms linux-headers-amd64 || true
+    fi
+    say "Done. Restart the PC so new drivers are loaded." ;;
+  firmware)
+    command -v fwupdmgr >/dev/null || { echo "fwupd is not installed"; exit 1; }
+    net_ok
+    say "Devices that support firmware updates"; fwupdmgr get-devices --no-unreported-check 2>/dev/null | head -60
+    say "Downloading firmware information from the vendors (LVFS)"; fwupdmgr refresh --force || true
+    say "Available firmware updates"; fwupdmgr get-updates --no-unreported-check || true
+    say "Installing firmware updates"; fwupdmgr update -y --no-reboot-check --no-unreported-check || true
+    say "Done. Some firmware is installed during the next restart." ;;
+  wine)
+    net_ok
+    say "Updating Wine (Windows compatibility)"; apt-get update || exit 1
+    apt-get install -y --only-upgrade wine wine32 wine64 libwine winetricks || exit 1
+    wine --version 2>/dev/null ;;
+  # ---------------- NovaOS Store ----------------
+  pkg-install|pkg-remove)
+    PKG="$2"; [[ "$PKG" =~ ^[a-z0-9][a-z0-9+.-]{1,80}$ ]] || { echo "Invalid package name"; exit 64; }
+    net_ok
+    if [ "$ACTION" = pkg-install ]; then
+      say "Installing $PKG"; apt-get update -qq || true
+      apt-get install -y "$PKG" || exit 1
+    else
+      case "$PKG" in novaos*|systemd*|linux-image*|libc6|bash|sudo|xserver-xorg-core|nodejs|network-manager|grub*|calamares) echo "$PKG is part of NovaOS and cannot be removed here."; exit 1;; esac
+      say "Removing $PKG"; apt-get remove -y "$PKG" || exit 1; apt-get -y autoremove
+    fi
+    say "Done." ;;
+  deb-install)
+    F="$2"
+    [[ "$F" == *.deb ]] && [ -f "$F" ] || { echo "Not a .deb file: $F"; exit 64; }
+    case "$(readlink -f "$F")" in /home/*|/media/*|/mnt/*|/tmp/*) ;; *) echo "The .deb file must be in your home folder or on a USB drive."; exit 64;; esac
+    say "Package information"; dpkg-deb -f "$F" Package Version Maintainer Description | head -8
+    say "Installing $(basename "$F") and the parts it needs"
+    apt-get install -y "$(readlink -f "$F")" || exit 1
+    say "Done." ;;
+  flatpak-install|flatpak-remove)
+    APP="$2"; [[ "$APP" =~ ^[A-Za-z0-9._-]{3,120}$ ]] || { echo "Invalid app id"; exit 64; }
+    command -v flatpak >/dev/null || { echo "Flatpak is not installed"; exit 1; }
+    if [ "$ACTION" = flatpak-install ]; then
+      net_ok
+      flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      say "Installing $APP from Flathub (this can take a while the first time)"; flatpak install -y --noninteractive flathub "$APP" || exit 1
+    else
+      say "Removing $APP"; flatpak uninstall -y --noninteractive "$APP" || exit 1; flatpak uninstall -y --unused --noninteractive || true
+    fi
+    say "Done." ;;
+
+  # ---------------- Antivirus (ClamAV) ----------------
+  av-update)
+    command -v freshclam >/dev/null || { echo "ClamAV is not installed"; exit 1; }
+    net_ok
+    say "Updating the virus database"
+    systemctl stop clamav-freshclam 2>/dev/null
+    freshclam --stdout; R=$?
+    systemctl start clamav-freshclam 2>/dev/null
+    [ $R -eq 0 ] || [ $R -eq 1 ] && say "Virus database is up to date." || exit $R ;;
+  av-scan)
+    T="${2:-/home}"; [ -e "$T" ] || { echo "Not found: $T"; exit 64; }
+    command -v clamscan >/dev/null || { echo "ClamAV is not installed"; exit 1; }
+    ls /var/lib/clamav/*.c[lv]d >/dev/null 2>&1 || { echo "No virus database yet. Run 'Update virus database' first (internet needed)."; exit 1; }
+    mkdir -p "$QDIR"
+    say "Scanning $T"
+    EXCL=(--exclude-dir='^/proc' --exclude-dir='^/sys' --exclude-dir='^/dev' --exclude-dir='^/run' --exclude-dir="^$QDIR")
+    clamscan -r -i --stdout --move="$QDIR" "${EXCL[@]}" --max-filesize=200M --max-scansize=400M "$T"
+    R=$?
+    [ $R -eq 0 ] && say "No threats found."
+    [ $R -eq 1 ] && say "Threats found and moved to quarantine."
+    [ $R -le 1 ] && exit 0 || exit $R ;;
+  av-quarantine)
+    F="$(readlink -f "$2")"; [ -f "$F" ] || exit 64
+    case "$F" in /home/*/Downloads/*) ;; *) echo "Only files in a Downloads folder can be quarantined automatically."; exit 64;; esac
+    mkdir -p "$QDIR"; echo "$F" > "$QDIR/$(basename "$F").origin"; mv -f "$F" "$QDIR/" && echo "Moved to quarantine: $F" ;;
+  quarantine-list)
+    mkdir -p "$QDIR"; for f in "$QDIR"/*; do [ -f "$f" ] && [[ "$f" != *.origin ]] && echo "Q|$(basename "$f")|$(stat -c %s "$f")|$(cat "$f.origin" 2>/dev/null)"; done; true ;;
+  quarantine-restore|quarantine-delete)
+    N="$2"; [[ "$N" =~ ^[^/]+$ ]] && [ -f "$QDIR/$N" ] || { echo "Not in quarantine"; exit 64; }
+    if [ "$ACTION" = quarantine-delete ]; then rm -f "$QDIR/$N" "$QDIR/$N.origin"; echo "Deleted $N"
+    else
+      DEST="$(cat "$QDIR/$N.origin" 2>/dev/null)"; [ -n "$DEST" ] || DEST="/home/${SUDO_USER:-nova}/Downloads/$N"
+      mv "$QDIR/$N" "$DEST" && chown "${SUDO_USER:-root}:" "$DEST" 2>/dev/null; rm -f "$QDIR/$N.origin"; echo "Restored to $DEST"
+    fi ;;
+  av-realtime)
+    case "$2" in
+      on)  say "Turning on the antivirus service (uses about 1 GB RAM)"; systemctl enable --now clamav-daemon ;;
+      off) say "Turning off the antivirus service"; systemctl disable --now clamav-daemon ;;
+      *) exit 64 ;;
+    esac ;;
+
+  # ---------------- Firewall (UFW) ----------------
+  fw-status)  command -v ufw >/dev/null || { echo "UFW is not installed"; exit 1; }; ufw status verbose; echo "---RULES---"; ufw status numbered ;;
+  fw-enable)  ufw --force enable ;;
+  fw-disable) ufw disable ;;
+  fw-default)
+    [[ "$2" =~ ^(allow|deny|reject)$ ]] || exit 64; ufw default "$2" incoming ;;
+  fw-allow|fw-deny)
+    RULE="$2"; [[ "$RULE" =~ ^[0-9]{1,5}(:[0-9]{1,5})?(/(tcp|udp))?$ ]] || { echo "Use a port like 22, 8080/tcp or 6000:6010/udp"; exit 64; }
+    ufw "${ACTION#fw-}" "$RULE" ;;
+  fw-delete)
+    [[ "$2" =~ ^[0-9]{1,3}$ ]] || exit 64; ufw --force delete "$2" ;;
+
+  # ---------------- Network / time / services / users ----------------
+  hostname)
+    [[ "$2" =~ ^[A-Za-z0-9-]{1,63}$ ]] || exit 64
+    hostnamectl set-hostname "$2" && sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$2/" /etc/hosts && echo "Computer name is now $2" ;;
+  timezone)
+    [ -f "/usr/share/zoneinfo/$2" ] && [[ "$2" =~ ^[A-Za-z0-9_/+-]+$ ]] || exit 64
+    timedatectl set-timezone "$2" && echo "Time zone set to $2" ;;
+  ntp)
+    [[ "$2" =~ ^(on|off)$ ]] || exit 64; timedatectl set-ntp "$([ "$2" = on ] && echo true || echo false)" && echo "Internet time: $2" ;;
+  svc)
+    [[ "$2" =~ ^(start|stop|restart)$ ]] && [[ "$3" =~ ^[A-Za-z0-9@._:-]+\.service$ ]] || exit 64
+    case "$3" in systemd-*|dbus.service|getty@*|NetworkManager.service|polkit.service) [ "$2" = restart ] || { echo "$3 is needed by NovaOS and cannot be stopped."; exit 1; };; esac
+    systemctl "$2" "$3" && echo "$3: $2 OK" ;;
+  set-password)
+    U="${SUDO_USER:-}"; [ -n "$U" ] && [ "$U" != root ] || { echo "Unknown user"; exit 64; }
+    IFS= read -r PW
+    [ ${#PW} -ge 4 ] || { echo "The password must have at least 4 characters."; exit 64; }
+    printf '%s:%s\n' "$U" "$PW" | chpasswd && echo "Password changed for $U" ;;
+
+  # ---------------- Gap protection (NovaOS 1.3) ----------------
+  dns-protect)
+    CONF=/etc/NetworkManager/conf.d/90-novaos-dns.conf
+    case "$2" in
+      on)  printf '# NovaOS protective DNS (Quad9): blocks known malware and phishing domains for the whole system\n[global-dns-domain-*]\nservers=9.9.9.9,149.112.112.112,2620:fe::fe\n' > "$CONF"
+           systemctl reload NetworkManager 2>/dev/null || nmcli general reload 2>/dev/null; echo "Protective DNS is ON (Quad9 9.9.9.9)" ;;
+      off) rm -f "$CONF"; systemctl reload NetworkManager 2>/dev/null || nmcli general reload 2>/dev/null; echo "Protective DNS is OFF (using the network's DNS)" ;;
+      *) exit 64 ;;
+    esac ;;
+  auto-updates)
+    case "$2" in
+      on)  command -v unattended-upgrade >/dev/null || { net_ok; apt-get update -qq; apt-get install -y unattended-upgrades || exit 1; }
+           printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\nAPT::Periodic::AutocleanInterval "7";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+           systemctl enable --now novaos-flatpak-update.timer 2>/dev/null; echo "Automatic security updates are ON (checked every day)" ;;
+      off) printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "0";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+           systemctl disable --now novaos-flatpak-update.timer 2>/dev/null; echo "Automatic security updates are OFF" ;;
+      *) exit 64 ;;
+    esac ;;
+
+  # ---------------- NovaOS self-update (NovaOS 1.5) ----------------
+  # Downloads the signed release from GitHub, verifies the Ed25519 signature with
+  # /etc/novaos/update-key.pem and the SHA-256, then installs. "check" only reports.
+  novaos-update)
+    MODE="${2:-check}"; [[ "$MODE" =~ ^(check|now|auto)$ ]] || exit 64
+    REPO="$(cat /etc/novaos/update-repo 2>/dev/null)"; KEY=/etc/novaos/update-key.pem
+    [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [ -f "$KEY" ] || { echo "Update channel is not configured."; exit 1; }
+    CUR="$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' /opt/novaos/package.json | head -1)"
+    T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+    B="${NOVAOS_UPDATE_BASE:-https://github.com/$REPO/releases}"   # override only for testing
+    vfy() { base64 -d "$2" > "$T/sig.bin" 2>/dev/null && openssl pkeyutl -verify -pubin -inkey "$KEY" -rawin -in "$1" -sigfile "$T/sig.bin" >/dev/null 2>&1; }
+    curl -fsSL --max-time 60 -o "$T/latest.json" "$B/latest/download/latest.json" && curl -fsSL --max-time 60 -o "$T/latest.json.sig" "$B/latest/download/latest.json.sig" \
+      || { echo "Could not reach the update server (no internet, or no release published yet)."; exit 2; }
+    vfy "$T/latest.json" "$T/latest.json.sig" || { echo "REJECTED: the update information has an invalid signature."; exit 3; }
+    field() { python3 -c "import json,sys; print(json.load(open('$T/latest.json')).get('$1',''))"; }
+    NEW="$(field version)"; TAR="$(field tarball)"; SUM="$(field sha256)"; ELEC="$(field electron)"
+    [[ "$NEW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$TAR" =~ ^novaos-[0-9.]+\.tar\.gz$ ]] && [[ "$SUM" =~ ^[a-f0-9]{64}$ ]] || { echo "Update information is malformed."; exit 3; }
+    if ! dpkg --compare-versions "$NEW" gt "$CUR"; then echo "UPTODATE $CUR"; exit 0; fi
+    echo "UPDATE $NEW (installed: $CUR)"
+    [ "$MODE" = check ] && exit 0
+    say "Downloading NovaOS $NEW"
+    curl -fsSL --max-time 900 -o "$T/$TAR" "$B/download/v$NEW/$TAR" && curl -fsSL -o "$T/$TAR.sig" "$B/download/v$NEW/$TAR.sig" || { echo "Download failed"; exit 2; }
+    vfy "$T/$TAR" "$T/$TAR.sig" || { echo "REJECTED: the update file has an invalid signature. Nothing was installed."; exit 3; }
+    [ "$(sha256sum "$T/$TAR" | cut -d' ' -f1)" = "$SUM" ] || { echo "REJECTED: checksum mismatch. Nothing was installed."; exit 3; }
+    echo "Signature and checksum OK (published by the NovaOS owner)."
+    mkdir -p "$T/x" && tar -xzf "$T/$TAR" -C "$T/x" --no-same-owner || exit 1
+    [ -f "$T/x/app/index.html" ] && [ -f "$T/x/package.json" ] || { echo "Update package incomplete"; exit 1; }
+    if [ -f "$T/x/iso/rootfs/etc/sudoers.d/novaos" ]; then visudo -cf "$T/x/iso/rootfs/etc/sudoers.d/novaos" >/dev/null || { echo "REJECTED: invalid sudo rules in the update"; exit 3; }; fi
+    say "Installing NovaOS $NEW"
+    rm -rf /var/lib/novaos/backup && mkdir -p /var/lib/novaos/backup && cp -a /opt/novaos/app /opt/novaos/electron /opt/novaos/package.json /var/lib/novaos/backup/ 2>/dev/null
+    rsync -a --delete --exclude node_modules "$T/x/app/" /opt/novaos/app/ && rsync -a --delete "$T/x/electron/" /opt/novaos/electron/ && cp "$T/x/package.json" /opt/novaos/package.json || exit 1
+    R="$T/x/iso/rootfs"
+    if [ -d "$R" ]; then
+      for d in usr/local/bin usr/local/sbin etc/systemd/system etc/polkit-1/rules.d etc/default/grub.d; do [ -d "$R/$d" ] && cp -r "$R/$d/." "/$d/"; done
+      [ -f "$R/etc/sudoers.d/novaos" ] && install -m 0440 -o root -g root "$R/etc/sudoers.d/novaos" /etc/sudoers.d/novaos
+      [ -f "$R/etc/skel/novaos-bash_profile" ] && cp "$R/etc/skel/novaos-bash_profile" /etc/skel/.bash_profile
+      [ -f "$R/etc/novaos/version" ] && cp "$R/etc/novaos/version" /etc/novaos/version
+      chmod 755 /usr/local/bin/novados /usr/local/bin/novaos-* /usr/local/sbin/novaos-* 2>/dev/null
+      systemctl daemon-reload
+    fi
+    INST="$(sed -n 's/.*"version": *"\([0-9.]*\)".*/\1/p' /opt/novaos/node_modules/electron/package.json 2>/dev/null | head -1)"
+    if [[ "$ELEC" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$ELEC" != "$INST" ]; then
+      say "Updating the browser engine: Electron $INST -> $ELEC"
+      (cd /opt/novaos && npm install --no-audit --no-fund --omit=dev "electron@$ELEC") || echo "Engine update failed; it will be tried again next time."
+      chmod 4755 /opt/novaos/node_modules/electron/dist/chrome-sandbox 2>/dev/null
+    fi
+    echo "$NEW" > /var/lib/novaos/updated-to
+    say "NovaOS $NEW is installed. Restart NovaOS (Start > Restart) to use it." ;;
+
+  *)
+    echo "usage: novaos-admin update|drivers|firmware|wine|pkg-*|deb-install|flatpak-*|av-*|quarantine-*|fw-*|hostname|timezone|ntp|svc|set-password|dns-protect|auto-updates|novaos-update"; exit 64 ;;
+esac

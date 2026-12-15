@@ -1,0 +1,9 @@
+# never publish the secret signing key
+signing-key/
+*.pem
+!iso/rootfs/etc/novaos/update-key.pem
+node_modules/
+iso/out/
+dist/
+.backup-*/
+*.log

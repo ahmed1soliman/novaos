@@ -1,0 +1,9 @@
+[Unit]
+Description=NovaOS: update Flathub apps (security fixes)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak update -y --noninteractive
+Nice=10
