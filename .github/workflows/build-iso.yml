@@ -1,0 +1,91 @@
+# =====================================================================
+#  Build the NovaOS bootable ISO on GitHub (no WSL needed on your PC)
+#  Runs when files in iso/ change, once a month (fresh security fixes),
+#  or by hand (Actions > Build NovaOS ISO > Run workflow).
+#  Result: added to the release of the current version as
+#     NovaOS-<ver>-amd64.iso.part1, .part2 ...   (GitHub allows max 2 GB per file)
+#     NovaOS-<ver>-amd64.iso.sha256 + .sig       (signed checksum)
+#     Join-NovaOS-ISO.bat                         (joins the parts on Windows)
+# =====================================================================
+name: Build NovaOS ISO
+
+on:
+  push:
+    branches: [main]
+    paths: ['iso/**', '.github/workflows/build-iso.yml']
+  schedule:
+    - cron: '17 3 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-iso
+  cancel-in-progress: true
+
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Free disk space (the build needs ~20 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo docker image prune --all --force >/dev/null || true
+          df -h /
+
+      - name: Build ISO in Debian 13 (trixie)
+        run: |
+          set -o pipefail
+          sudo docker run --rm --privileged -v "$PWD":/work -w /work/iso -e NOVA_WORK=/root/novaos-iso-build debian:trixie \
+            bash -c 'apt-get update -qq && apt-get install -y -qq ca-certificates >/dev/null && bash build-iso.sh' 2>&1 | tee build-output.log
+          ls -la iso/out/
+
+      - name: Show the end of the build log (on failure)
+        if: failure()
+        run: |
+          tail -c 6000 build-output.log | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}' > tail.txt
+          echo "::error title=ISO build failed::$(cat tail.txt)"
+
+      - name: Split, checksum and sign
+        env:
+          NOVAOS_SIGNING_KEY: ${{ secrets.NOVAOS_SIGNING_KEY }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "V=$V" >> "$GITHUB_ENV"
+          SRC=$(ls iso/out/*.iso | head -1)
+          ISO="NovaOS-${V}-amd64.iso"
+          mkdir dist && sudo mv "$SRC" "dist/$ISO" && sudo chown "$USER" "dist/$ISO"
+          cd dist
+          sha256sum "$ISO" > "$ISO.sha256"
+          split -b 1900m --numeric-suffixes=1 -a 1 "$ISO" "$ISO.part"
+          rm "$ISO"
+          umask 077; printf '%s\n' "$NOVAOS_SIGNING_KEY" > ../key.pem
+          openssl pkeyutl -sign -inkey ../key.pem -rawin -in "$ISO.sha256" -out sig.bin && base64 -w0 sig.bin > "$ISO.sha256.sig"
+          shred -u ../key.pem sig.bin
+          N=$(ls "$ISO".part* | wc -l)
+          {
+            echo '@echo off'
+            echo 'rem Joins the downloaded NovaOS ISO parts into one ISO file (put all parts in the same folder as this file)'
+            echo 'cd /d "%~dp0"'
+            P=""; for i in $(seq 1 $N); do P="$P${P:++}$ISO.part$i"; done
+            echo "copy /b $P $ISO"
+            echo "echo Checking the file..."
+            echo "certutil -hashfile $ISO SHA256"
+            echo "echo Compare the long number above with the one in $ISO.sha256"
+            echo 'pause'
+          } | sed 's/$/\r/' > Join-NovaOS-ISO.bat
+          ls -la
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${V}" >/dev/null 2>&1; then
+            gh release upload "v${V}" dist/* --clobber
+          else
+            gh release create "iso-v${V}" dist/* --title "NovaOS ${V} ISO" --notes "Bootable NovaOS ISO" --prerelease --latest=false
+          fi
